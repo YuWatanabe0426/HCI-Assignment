@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SensoryEase – Calming Exercise</title>
+<style>
+  :root{
+    --page:#e9ede8; --card:#f8f6ef; --ink:#24503f; --ink-soft:#4f6f62;
+    --mint:#d3e6db; --lav:#e6e1f0; --line:#dfe3da; --white:#fff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;justify-content:center;background:var(--page);
+       font-family:"Segoe UI",system-ui,-apple-system,sans-serif;color:var(--ink)}
+  .phone{width:100%;max-width:390px;min-height:100vh;background:var(--card);display:flex;flex-direction:column}
+  header{display:flex;align-items:center;gap:10px;padding:14px 16px}
+  .back{width:32px;height:32px;border:0;border-radius:50%;background:var(--mint);color:var(--ink);font-size:18px;cursor:pointer}
+  header h1{font-size:15px;margin:0;font-weight:600}
+  main{flex:1;padding:4px 18px 16px}
+  .eyebrow{font-size:12px;font-weight:700;letter-spacing:.04em;margin:8px 0 2px}
+  .sub{font-size:13px;color:var(--ink-soft);margin:0 0 6px}
+  .stage{display:flex;justify-content:center}
+  canvas{width:250px;height:250px;border-radius:50%}
+  .status{text-align:center;font-size:18px;font-weight:600;min-height:28px;margin:4px 0 0}
+  .timer{text-align:center;font-size:13px;color:var(--ink-soft);margin:0 0 12px}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+  button.btn{padding:13px;border:0;border-radius:12px;font-size:15px;font-weight:600;cursor:pointer}
+  .primary{background:var(--ink);color:var(--white)}
+  .secondary{background:var(--lav);color:var(--ink)}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:12px;
+       background:var(--white);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px;font-size:14px}
+  .row small{display:block;color:var(--ink-soft);font-size:12px}
+  select,input[type=range]{accent-color:var(--ink)}
+  select{font-size:14px;padding:4px 6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+  .switch{border:0;border-radius:20px;padding:6px 14px;font-size:13px;font-weight:600;cursor:pointer;background:var(--lav);color:var(--ink)}
+  .switch[aria-checked="true"]{background:var(--ink);color:var(--white)}
+  .note{font-size:12px;color:var(--ink-soft);margin:8px 2px 0}
+  nav{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line);padding:8px 0 calc(8px + env(safe-area-inset-bottom,0px));font-size:11px;text-align:center;color:var(--ink-soft)}
+  nav span{padding:4px 0}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #7aa893;outline-offset:2px}
+</style>
+</head>
+<body>
+<div class="phone">
+  <header>
+    <button class="back" aria-label="Go back">←</button>
+    <h1>Calming Exercise</h1>
+  </header>
+
+  <main>
+    <p class="eyebrow">TAKE A MOMENT</p>
+    <p class="sub">Move at a comfortable pace. Sound is off by default.</p>
+
+    <div class="stage">
+      <canvas id="gl" width="500" height="500" role="img" aria-label="Breathing circle that grows as you breathe in and shrinks as you breathe out"></canvas>
+    </div>
+    <p class="status" id="status" aria-live="polite">Ready when you are.</p>
+    <p class="timer" id="timer">2:00 remaining</p>
+
+    <div class="actions">
+      <button class="btn primary" id="start">Start</button>
+      <button class="btn secondary" id="stop">Stop</button>
+    </div>
+
+    <div class="row">
+      <label for="duration">Duration</label>
+      <select id="duration">
+        <option value="60">1 minute</option>
+        <option value="120" selected>2 minutes</option>
+        <option value="180">3 minutes</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="vol">Volume<small id="volText">Low · 25%</small></label>
+      <input type="range" id="vol" min="0" max="100" value="25" aria-describedby="volText">
+    </div>
+    <div class="row">
+      <span>Relaxing sound</span>
+      <button class="switch" id="sound" role="switch" aria-checked="false">Sound Off</button>
+    </div>
+    <p class="note" id="note">Sound is off. Turn it on whenever you like.</p>
+  </main>
+
+  <nav aria-label="Main">
+    <span>Home</span><span>Places</span><span>Routine</span><span>AI Assistant</span><span>Trusted Contact</span>
+  </nav>
+</div>
+
+<script>
+/* ================= Settings ================= */
+const PHASES = [
+  {text:"Breathe in…",  sec:4, from:0.30, to:0.62},
+  {text:"Hold…",        sec:4, from:0.62, to:0.62},
+  {text:"Breathe out…", sec:6, from:0.62, to:0.30}
+];
+const CYCLE = PHASES.reduce((a,p)=>a+p.sec,0);
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ================= Elements ================= */
+const $ = id => document.getElementById(id);
+const canvas=$('gl'), statusEl=$('status'), timerEl=$('timer'), noteEl=$('note');
+const startBtn=$('start'), stopBtn=$('stop'), soundBtn=$('sound'), volEl=$('vol'), durEl=$('duration');
+
+/* ================= WebGL (visual) ================= */
+const gl = canvas.getContext('webgl');
+let uR, uT, uRes, uWob;
+if (gl) {
+  const vsSrc = 'attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }';
+  const fsSrc = `precision mediump float;
+    uniform float r, t, wob; uniform vec2 res;
+    void main(){
+      vec2 uv = (gl_FragCoord.xy / res) * 2. - 1.;
+      float d = length(uv);
+      float w = wob * 0.012 * sin(t*0.9 + d*9.);       // gentle ripple
+      float fill = smoothstep(r + w, r + w - 0.10, d);  // soft-edged circle
+      float ring1 = exp(-pow((d - (r*1.35 + w))*34., 2.)) * 0.45;
+      float ring2 = exp(-pow((d - (r*1.70 + w))*34., 2.)) * 0.25;
+      float dot_  = smoothstep(0.045, 0.035, d);
+      vec3 bg = vec3(0.973,0.965,0.937);
+      vec3 mint = vec3(0.70,0.84,0.76);
+      vec3 ink = vec3(0.14,0.31,0.25);
+      vec3 col = mix(bg, mint, fill);
+      col = mix(col, mint, max(ring1, ring2));
+      col = mix(col, ink, dot_);
+      gl_FragColor = vec4(col, 1.);
+    }`;
+  const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, mk(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(prog, mk(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog,'p');
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  uR=gl.getUniformLocation(prog,'r'); uT=gl.getUniformLocation(prog,'t');
+  uRes=gl.getUniformLocation(prog,'res'); uWob=gl.getUniformLocation(prog,'wob');
+  gl.uniform2f(uRes, canvas.width, canvas.height);
+} else {
+  // Fallback if WebGL is unavailable
+  canvas.style.background = 'radial-gradient(circle,#b3d6c2 40%,#f8f6ef 41%)';
+}
+function draw(radius, time){
+  if(!gl) return;
+  gl.uniform1f(uR, radius); gl.uniform1f(uT, time); gl.uniform1f(uWob, reduceMotion ? 0 : 1);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+/* ================= Web Audio (sound) ================= */
+let ac=null, master=null, oscA=null, oscB=null, filter=null;
+function ensureAudio(){
+  if(!ac){ ac = new (window.AudioContext||window.webkitAudioContext)(); }
+  if(ac.state==='suspended') ac.resume();
+}
+function audioOn(){
+  if(oscA) return;
+  ensureAudio();
+  master = ac.createGain(); master.gain.value = 0;
+  filter = ac.createBiquadFilter(); filter.type='lowpass'; filter.frequency.value = 650;
+  oscA = ac.createOscillator(); oscB = ac.createOscillator();
+  oscA.type = oscB.type = 'sine';
+  oscA.frequency.value = 174; oscB.frequency.value = 261;   // soft open fifth
+  oscA.connect(filter); oscB.connect(filter); filter.connect(master); master.connect(ac.destination);
+  oscA.start(); oscB.start();
+}
+function audioOff(){
+  if(!oscA) return;
+  const a=oscA,b=oscB,m=master;
+  m.gain.setTargetAtTime(0, ac.currentTime, 0.15);
+  setTimeout(()=>{ try{a.stop();b.stop();}catch(e){} }, 600);
+  oscA=oscB=null;
+}
+function audioFollow(radius){
+  if(!oscA) return;
+  const vol = (volEl.value/100) * 0.35;                       // overall ceiling is kept low
+  const swell = 0.5 + 0.5*((radius-0.30)/0.32);               // quieter when small, fuller when large
+  master.gain.setTargetAtTime(vol*swell, ac.currentTime, 0.25);
+  filter.frequency.setTargetAtTime(450 + 500*swell, ac.currentTime, 0.4);
+}
+
+/* ================= Session state ================= */
+let state = 'idle';        // idle | running | paused | done
+let elapsed = 0, last = 0, radius = 0.30;
+
+function fmt(s){ s=Math.max(0,Math.ceil(s)); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
+function total(){ return +durEl.value; }
+function showTimer(){ timerEl.textContent = fmt(total()-elapsed) + ' remaining'; }
+
+function phaseAt(sec){
+  let e = sec % CYCLE, i = 0;
+  while(e > PHASES[i].sec){ e -= PHASES[i].sec; i++; }
+  return {p:PHASES[i], k:e/PHASES[i].sec};
+}
+
+function frame(now){
+  const dt = last ? (now-last)/1000 : 0; last = now;
+  if(state==='running'){
+    elapsed += dt;
+    if(elapsed >= total()){ finish(); }
+    else{
+      const {p,k} = phaseAt(elapsed);
+      const ease = 0.5 - 0.5*Math.cos(Math.PI*k);
+      radius = p.from + (p.to-p.from)*ease;
+      if(statusEl.textContent !== p.text) statusEl.textContent = p.text;
+      showTimer(); audioFollow(radius);
+    }
+  }
+  draw(radius, now/1000);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+function finish(){
+  state='done'; radius=0.30;
+  statusEl.textContent = 'Well done. Take your time.';
+  timerEl.textContent = 'Session complete';
+  startBtn.textContent = 'Start again';
+  audioFollow(0.30); if(oscA) master.gain.setTargetAtTime(0, ac.currentTime, 0.4);
+}
+
+/* ================= Controls ================= */
+startBtn.onclick = () => {
+  if(state==='idle' || state==='done'){
+    elapsed = 0; state='running'; startBtn.textContent='Pause';
+    if(soundBtn.getAttribute('aria-checked')==='true') audioOn();
+  } else if(state==='running'){
+    state='paused'; startBtn.textContent='Resume';
+    statusEl.textContent='Paused. No rush.';
+    if(oscA) master.gain.setTargetAtTime(0, ac.currentTime, 0.2);
+  } else if(state==='paused'){
+    state='running'; startBtn.textContent='Pause';
+  }
+};
+stopBtn.onclick = () => {
+  state='idle'; elapsed=0; radius=0.30;
+  startBtn.textContent='Start'; statusEl.textContent='Ready when you are.';
+  showTimer(); audioOff();
+};
+durEl.onchange = () => { if(state==='idle'||state==='done') showTimer(); };
+
+volEl.oninput = () => {
+  const v = +volEl.value;
+  $('volText').textContent = (v<=33?'Low':v<=66?'Medium':'High') + ' · ' + v + '%';
+  audioFollow(radius);
+};
+soundBtn.onclick = () => {
+  const on = soundBtn.getAttribute('aria-checked') !== 'true';
+  soundBtn.setAttribute('aria-checked', on);
+  soundBtn.textContent = on ? 'Sound On' : 'Sound Off';
+  noteEl.textContent = on ? 'Sound is on. Keep the volume as low as feels comfortable.'
+                          : 'Sound is off. Turn it on whenever you like.';
+  if(on){ ensureAudio(); if(state==='running'||state==='paused') audioOn(); }
+  else audioOff();
+};
+showTimer();
+</script>
+</body>
+</html>
